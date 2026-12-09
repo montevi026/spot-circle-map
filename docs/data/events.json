@@ -669,6 +669,175 @@
           "lng": 140.1892215
         }
       ]
+    },
+    {
+      "id": "emxfdmqjyqzn7",
+      "name": "駅メモ温泉むすめ2027",
+      "defaultRadius": 200,
+      "color": "#42d4f4",
+      "spots": [
+        {
+          "id": "smxfdouhahwcb",
+          "name": "妙高高原駅",
+          "radius": 50,
+          "lat": 36.8723099,
+          "lng": 138.21235
+        },
+        {
+          "id": "smxfdq2wg6kqz",
+          "name": "赤倉温泉観光協会",
+          "radius": 200,
+          "lat": 36.89137,
+          "lng": 138.1775286
+        },
+        {
+          "id": "smxfdqmu5cjjg",
+          "name": "赤倉温泉野天風呂;滝の湯",
+          "radius": 200,
+          "lat": 36.8950018,
+          "lng": 138.1729554
+        },
+        {
+          "id": "smxfdrtb3m8ep",
+          "name": "萬寿堂",
+          "radius": 200,
+          "lat": 36.8935288,
+          "lng": 138.1781349
+        },
+        {
+          "id": "smxfdsos7o3y9",
+          "name": "赤倉ホテル",
+          "radius": 200,
+          "lat": 36.8942698,
+          "lng": 138.1772546
+        },
+        {
+          "id": "smxfdt404in1g",
+          "name": "琴平駅",
+          "radius": 50,
+          "lat": 34.1920034,
+          "lng": 133.8214374
+        },
+        {
+          "id": "smxfdtinuox57",
+          "name": "こんぴら温泉湯元八千代",
+          "radius": 200,
+          "lat": 34.1885659,
+          "lng": 133.8187433
+        },
+        {
+          "id": "smxfdudzjtk7p",
+          "name": "貸切湯の宿ことね",
+          "radius": 200,
+          "lat": 34.1887976,
+          "lng": 133.8185844
+        },
+        {
+          "id": "smxfdvlzoojvl",
+          "name": "内海駅",
+          "radius": 50,
+          "lat": 34.7449656,
+          "lng": 136.8751663
+        },
+        {
+          "id": "smxfdw2rur9ha",
+          "name": "チータープリン",
+          "radius": 200,
+          "lat": 34.7317334,
+          "lng": 136.8723236
+        },
+        {
+          "id": "smxfdxd7xaa74",
+          "name": "ビアシティ南知多",
+          "radius": 200,
+          "lat": 34.7448566,
+          "lng": 136.859421
+        },
+        {
+          "id": "smxfdy2iykb5w",
+          "name": "源氏香",
+          "radius": 200,
+          "lat": 34.720719,
+          "lng": 136.8960523
+        },
+        {
+          "id": "smxfdz3ietrk5",
+          "name": "グランドホテル山海館",
+          "radius": 200,
+          "lat": 34.7212411,
+          "lng": 136.8943913
+        },
+        {
+          "id": "smxfe2qdgvp6m",
+          "name": "別所温泉駅",
+          "radius": 50,
+          "lat": 36.3530609,
+          "lng": 138.1618422
+        },
+        {
+          "id": "smxfe3a549dhm",
+          "name": "しゅうぷろ",
+          "radius": 200,
+          "lat": 36.3507415,
+          "lng": 138.1563298
+        },
+        {
+          "id": "smxfe3r6nyksg",
+          "name": "あいそめの湯",
+          "radius": 200,
+          "lat": 36.3532883,
+          "lng": 138.1635164
+        },
+        {
+          "id": "smxfe43o8apmt",
+          "name": "信州別所温泉 旅宿 上松や",
+          "radius": 200,
+          "lat": 36.3502833,
+          "lng": 138.1549328
+        },
+        {
+          "id": "smxfe5l3rft6w",
+          "name": "南條旅館",
+          "radius": 200,
+          "lat": 36.3494022,
+          "lng": 138.1599598
+        },
+        {
+          "id": "smxfe5t9ae3cl",
+          "name": "上三依塩原温泉口駅",
+          "radius": 50,
+          "lat": 37.0139303,
+          "lng": 139.7274899
+        },
+        {
+          "id": "smxfe6z4sw7n5",
+          "name": "SUZUの森cafe",
+          "radius": 200,
+          "lat": 36.9696373,
+          "lng": 139.8221902
+        },
+        {
+          "id": "smxfe7kcbpjuh",
+          "name": "塩原ものがたり館",
+          "radius": 200,
+          "lat": 36.971897,
+          "lng": 139.8203078
+        },
+        {
+          "id": "smxfehk28oy9a",
+          "name": "有限会社成田商店",
+          "radius": 200,
+          "lat": 36.9672762,
+          "lng": 139.8219469
+        },
+        {
+          "id": "smxfej4nrpfp5",
+          "name": "くだものやカフェ藤屋",
+          "radius": 200,
+          "lat": 36.9697547,
+          "lng": 139.8206523
+        }
+      ]
     }
   ]
 }
