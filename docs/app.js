@@ -1,6 +1,6 @@
 'use strict';
 
-const APP_VERSION = '2026-11-26c'; // 更新したら変える（スマホで新しい版が動いているか確認用）
+const APP_VERSION = '2026-12-09a'; // 更新したら変える（スマホで新しい版が動いているか確認用）
 
 // ---------- ブラウザ保存（localStorage） ----------
 const LS = {
@@ -833,24 +833,63 @@ function showMyLocation(ll, accuracy) {
   }
 }
 
+// 地図を表示している間は常に現在地を監視して、青い点を随時更新する（地図の表示位置は動かさない）。
+// アプリを裏に回したり画面を閉じたりしている間は、電池節約のため監視を止める。
+let trackId = null;
+let lastPos = null;          // 最新の現在地 { lat, lng, accuracy, time }
+let centerOnNextFix = false; // ◎ を押したがまだ現在地が無いとき、取れ次第そこへ移動する
+
+function onPosition(p) {
+  const { latitude: lat, longitude: lng, accuracy } = p.coords;
+  lastPos = { lat, lng, accuracy, time: Date.now() };
+  showMyLocation([lat, lng], accuracy);
+  if (centerOnNextFix) {
+    centerOnNextFix = false;
+    map.setView([lat, lng], Math.max(map.getZoom(), 16));
+  }
+  if (options.proximity) {
+    const n = checkProximity(lat, lng);
+    const time = new Date().toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    setProxStatus(`監視中（精度 ±${Math.round(accuracy)}m・${time} 更新）${n ? `／${n} か所のサークル内` : ''}`);
+  }
+}
+
+function onPositionError(err) {
+  if (options.proximity) setProxStatus('現在地を取得できません: ' + err.message, true);
+  if (centerOnNextFix) {
+    centerOnNextFix = false;
+    toast('現在地を取得できませんでした: ' + err.message, true);
+  }
+  // 位置情報の利用を拒否された場合は監視をやめる（◎ を押せば再度試す）
+  if (err.code === err.PERMISSION_DENIED) stopTracking();
+}
+
+function startTracking() {
+  if (!navigator.geolocation || trackId != null) return;
+  trackId = navigator.geolocation.watchPosition(onPosition, onPositionError,
+    { enableHighAccuracy: true, maximumAge: 5000, timeout: 30000 });
+}
+
+function stopTracking() {
+  if (trackId != null) navigator.geolocation.clearWatch(trackId);
+  trackId = null;
+}
+
 $('btn-locate').addEventListener('click', () => {
   if (!navigator.geolocation) { toast('このブラウザは位置情報に対応していません', true); return; }
-  navigator.geolocation.getCurrentPosition(
-    (p) => {
-      const ll = [p.coords.latitude, p.coords.longitude];
-      showMyLocation(ll, p.coords.accuracy);
-      map.setView(ll, Math.max(map.getZoom(), 16));
-    },
-    (err) => toast('現在地を取得できませんでした: ' + err.message, true),
-    { enableHighAccuracy: true, timeout: 10000 },
-  );
+  // 直近（30 秒以内）の現在地があればすぐ移動、無ければ取得でき次第移動
+  if (lastPos && Date.now() - lastPos.time < 30000) {
+    map.setView([lastPos.lat, lastPos.lng], Math.max(map.getZoom(), 16));
+  } else {
+    centerOnNextFix = true;
+  }
+  startTracking();
 });
 
 // ---------- 接近通知 ----------
 // ON の間は現在地を監視し、表示中・未攻略のスポットの円に入ったら知らせる。
 // 一度知らせたスポットは、円から出る（半径 + 20m より離れる）まで再通知しない。
 const EXIT_MARGIN = 20;
-let watchId = null;
 let wakeLock = null;
 let audioCtx = null;
 const insideSpots = new Set();
@@ -927,26 +966,16 @@ function startProximity() {
     setProxStatus('このブラウザは位置情報に対応していません', true);
     return false;
   }
-  setProxStatus('現在地を取得中…');
   insideSpots.clear();
-  watchId = navigator.geolocation.watchPosition(
-    (p) => {
-      const { latitude: lat, longitude: lng, accuracy } = p.coords;
-      showMyLocation([lat, lng], accuracy);
-      const n = checkProximity(lat, lng);
-      const time = new Date().toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-      setProxStatus(`監視中（精度 ±${Math.round(accuracy)}m・${time} 更新）${n ? `／${n} か所のサークル内` : ''}`);
-    },
-    (err) => setProxStatus('現在地を取得できません: ' + err.message, true),
-    { enableHighAccuracy: true, maximumAge: 5000, timeout: 30000 },
-  );
+  setProxStatus('現在地を取得中…');
+  startTracking();
+  if (lastPos) onPosition({ coords: { latitude: lastPos.lat, longitude: lastPos.lng, accuracy: lastPos.accuracy } });
   requestWakeLock();
   return true;
 }
 
 function stopProximity() {
-  if (watchId != null) navigator.geolocation.clearWatch(watchId);
-  watchId = null;
+  // 現在地の監視自体は続ける（地図上の現在地表示のため）
   insideSpots.clear();
   wakeLock?.release().catch(() => {});
   wakeLock = null;
@@ -971,8 +1000,13 @@ $('opt-proximity').addEventListener('change', async (e) => {
 $('prox-banner').addEventListener('click', () => ($('prox-banner').hidden = true));
 
 document.addEventListener('visibilitychange', () => {
-  // 画面に戻ってきたら画面点灯の維持を取り直す（タブを離れると自動で解除されるため）
-  if (document.visibilityState === 'visible' && watchId != null) requestWakeLock();
+  if (document.visibilityState === 'visible') {
+    startTracking();
+    // 画面点灯の維持はタブを離れると自動で解除されるので取り直す
+    if (options.proximity) requestWakeLock();
+  } else {
+    stopTracking();
+  }
 });
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
@@ -1049,5 +1083,6 @@ async function init() {
   $('app-version').textContent = 'ver. ' + APP_VERSION;
   $('opt-proximity').checked = !!options.proximity;
   if (options.proximity) startProximity();
+  else startTracking();
 }
 init();
