@@ -28,6 +28,16 @@ DATA = os.path.join(ROOT, "data", "events.json")
 HOST = "127.0.0.1"
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8000
 ALLOWED_HOSTS = {f"localhost:{PORT}", f"127.0.0.1:{PORT}"}
+# API キーなど、GitHub に上げない設定（.gitignore 済み）
+CONFIG_LOCAL = os.path.join(BASE, "config.local.json")
+
+
+def load_local_config():
+    try:
+        with open(CONFIG_LOCAL, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
 
 
 def _num(v):
@@ -109,6 +119,56 @@ def publish():
         PUBLISH_LOCK.release()
 
 
+# ---------- Yahoo! ローカルサーチ / ジオコーダ（YOLP） ----------
+# Yahoo! の API はブラウザから直接呼べないため、ローカルサーバーが中継する。
+# Client ID は config.local.json の "yahooClientId" に書く。
+class YahooError(Exception):
+    pass
+
+
+def _yahoo_get(path, appid, params):
+    url = "https://map.yahooapis.jp/" + path + "?" + urllib.parse.urlencode(
+        {"appid": appid, "output": "json", **params})
+    req = urllib.request.Request(url, headers={"User-Agent": "spot-circle-map (local editor)"})
+    try:
+        with urllib.request.urlopen(req, timeout=15) as r:
+            return json.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        reason = e.headers.get("X-YahooJ-AuthError") or e.reason
+        raise YahooError(f"Yahoo! API エラー (HTTP {e.code}: {reason})")
+    except (urllib.error.URLError, TimeoutError) as e:
+        raise YahooError(f"Yahoo! API に接続できません: {e}")
+
+
+def _coords(feature):
+    lng, lat = (float(v) for v in feature["Geometry"]["Coordinates"].split(","))
+    return lat, lng
+
+
+def yahoo_search(q, lat=None, lng=None):
+    appid = load_local_config().get("yahooClientId")
+    if not appid:
+        return None
+    out = []
+    # 注意: lat/lon を渡すと周辺のごく狭い範囲に検索が絞られて、ほとんどヒットしなくなる。
+    # 近い順の並べ替えはブラウザ側で行うので、ここでは位置を渡さない（lat/lng は将来用に受け取るだけ）
+    params = {"query": q, "results": 20, "sort": "score", "detail": "standard"}
+    for f in _yahoo_get("search/local/V1/localSearch", appid, params).get("Feature", []):
+        prop = f.get("Property", {})
+        genres = [g.get("Name", "") for g in prop.get("Genre", [])]
+        g = " ".join(genres)
+        g_rail = g.replace("道の駅", "").replace("駅前", "")  # 「道の駅」「駅前」は鉄道駅ではない
+        kind = "駅" if "駅" in g_rail else ("バス停" if "バス" in g and "停" in g else None)
+        la, ln = _coords(f)
+        out.append({"src": "Yahoo", "kind": kind, "lat": la, "lng": ln, "name": f.get("Name", ""),
+                    "detail": " ".join(x for x in [prop.get("Address", ""), "／".join(genres)] if x)})
+    for f in _yahoo_get("geocode/V1/geoCoder", appid, {"query": q, "results": 10}).get("Feature", []):
+        la, ln = _coords(f)
+        out.append({"src": "Yahoo", "kind": "地名", "lat": la, "lng": ln, "name": f.get("Name", ""),
+                    "detail": f.get("Property", {}).get("Address", "")})
+    return out
+
+
 # ---------- Google マップ短縮リンクの展開 ----------
 SHORT_HOSTS = {"maps.app.goo.gl", "goo.gl", "g.co"}
 
@@ -181,7 +241,23 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if path.startswith("/api/") and not self._host_ok():
             return self._json(403, {"error": "forbidden"})
         if path == "/api/status":
-            return self._json(200, {"edit": True})
+            return self._json(200, {"edit": True, "yahoo": bool(load_local_config().get("yahooClientId"))})
+        if path == "/api/yahoo-search":
+            qs = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+            q = (qs.get("q") or [""])[0].strip()
+            if not q:
+                return self._json(400, {"error": "q が必要です"})
+            try:
+                lat = float(qs["lat"][0]) if "lat" in qs else None
+                lng = float(qs["lng"][0]) if "lng" in qs else None
+                results = yahoo_search(q, lat, lng)
+            except ValueError:
+                return self._json(400, {"error": "lat / lng が不正です"})
+            except YahooError as ex:
+                return self._json(502, {"error": str(ex)})
+            if results is None:
+                return self._json(404, {"error": "Yahoo! の Client ID が設定されていません"})
+            return self._json(200, {"results": results})
         if path == "/api/publish":
             return self._json(200, publish_status())
         super().do_GET()

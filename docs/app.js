@@ -1,6 +1,6 @@
 'use strict';
 
-const APP_VERSION = '2026-12-09a'; // 更新したら変える（スマホで新しい版が動いているか確認用）
+const APP_VERSION = '2026-12-09c'; // 更新したら変える（スマホで新しい版が動いているか確認用）
 
 // ---------- ブラウザ保存（localStorage） ----------
 const LS = {
@@ -35,6 +35,7 @@ const isCleared = (sp) => !!cleared[sp.id];
 // ---------- 状態 ----------
 let data = { events: [] };
 let editMode = false;
+let yahooAvailable = false; // ローカルサーバーに Yahoo! の Client ID が設定されているか
 const PALETTE = ['#e6194b', '#3cb44b', '#4363d8', '#f58231', '#911eb4', '#42d4f4', '#f032e6', '#9a6324', '#808000', '#000075'];
 const CLEARED_COLOR = '#888888';
 
@@ -668,6 +669,15 @@ async function searchPhoton(q) {
   });
 }
 
+// Yahoo! ローカルサーチ / ジオコーダ（ローカルサーバー経由。店舗・施設に強い）
+async function searchYahoo(q) {
+  const c = map.getCenter();
+  const res = await fetch('api/yahoo-search?' + new URLSearchParams({ q, lat: c.lat, lng: c.lng }));
+  const j = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(j.error || 'Yahoo! ' + res.status);
+  return j.results;
+}
+
 async function searchGsi(q) {
   const res = await fetch('https://msearch.gsi.go.jp/address-search/AddressSearch?q=' + encodeURIComponent(q));
   if (!res.ok) throw new Error('国土地理院 ' + res.status);
@@ -683,7 +693,8 @@ async function searchGsi(q) {
 // ---------- 検索結果の並べ替え ----------
 // 名前の一致度で点数を付ける。「駅」の有無・全角半角・空白の違いは無視して比較する
 const norm = (s) => s.normalize('NFKC').replace(/\s+/g, '').toLowerCase();
-const baseName = (s) => norm(s).replace(/駅$/, '');
+// 「東城駅（JR）」のような末尾のカッコ書きと「駅」は比較時に無視する
+const baseName = (s) => norm(s).replace(/\([^)]*\)$/, '').replace(/駅$/, '');
 
 function scoreResult(r, q) {
   const qb = baseName(q), nb = baseName(r.name);
@@ -778,7 +789,9 @@ $('search-form').addEventListener('submit', async (e) => {
 
   // 名称検索（3 サービスを並列に）→ 一致度順に並べ替え
   ul.replaceChildren(el('li', { class: 'muted' }, '検索中…'));
-  const settled = await Promise.allSettled([searchGsi(q), searchNominatim(q), searchPhoton(q)]);
+  const settled = await Promise.allSettled([
+    searchGsi(q), searchNominatim(q), searchPhoton(q), ...(yahooAvailable ? [searchYahoo(q)] : []),
+  ]);
   const all = settled.filter((s) => s.status === 'fulfilled').flatMap((s) => s.value);
   const failed = settled.filter((s) => s.status === 'rejected').map((s) => s.reason.message);
   showResults(rankResults(all, q), '見つかりませんでした。Google マップで地点を右クリック → 座標をコピーして貼り付けるか、地図をクリックして指定してください');
@@ -1054,12 +1067,15 @@ async function init() {
   if (!new URLSearchParams(location.search).has('view')) {
     try {
       const r = await fetch('api/status', { cache: 'no-store' });
-      editMode = r.ok && (await r.json()).edit === true;
+      const st = r.ok ? await r.json() : {};
+      editMode = st.edit === true;
+      yahooAvailable = editMode && st.yahoo === true;
     } catch { editMode = false; }
   }
   document.body.classList.toggle('editing', editMode);
   $('mode-badge').textContent = editMode ? '編集モード' : '閲覧モード';
   $('mode-badge').classList.toggle('edit', editMode);
+  $('yahoo-credit').hidden = !yahooAvailable;
   if (editMode) refreshPublishState();
 
   try {
