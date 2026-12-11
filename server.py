@@ -16,11 +16,14 @@ import subprocess
 import sys
 import tempfile
 import threading
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
 import webbrowser
 from datetime import datetime
+
+import station_voronoi
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.join(BASE, "docs")
@@ -62,6 +65,15 @@ def validate(data):
                 raise ValueError(f"スポット「{s['name']}」の座標が不正です")
             if not _num(s.get("radius")) or s["radius"] <= 0:
                 raise ValueError(f"スポット「{s['name']}」の radius が不正です")
+            # 駅スポット: 最寄りエリア（ボロノイ領域）の多角形を持つ
+            if "area" in s:
+                a = s["area"]
+                if not (isinstance(a, list) and len(a) >= 3 and all(
+                        isinstance(p, list) and len(p) == 2 and _num(p[0]) and _num(p[1]) for p in a)):
+                    raise ValueError(f"スポット「{s['name']}」の area が不正です")
+                st = s.get("station")
+                if not (isinstance(st, dict) and isinstance(st.get("code"), int) and isinstance(st.get("name"), str)):
+                    raise ValueError(f"スポット「{s['name']}」の station が不正です")
 
 
 # ---------- GitHub Pages へのアップロード（git commit & push） ----------
@@ -169,6 +181,50 @@ def yahoo_search(q, lat=None, lng=None):
     return out
 
 
+# ---------- 駅の最寄りエリア（ボロノイ領域） ----------
+# 駅メモ用現在地通知アプリと同じ駅データ・同じ計算方法（station_voronoi.py 参照）。
+# 駅データの場所は config.local.json の "stationsCsv" で変更できる。
+STATION_INDEX = None
+
+
+def station_index():
+    global STATION_INDEX
+    path = load_local_config().get("stationsCsv") or station_voronoi.DEFAULT_CSV
+    if STATION_INDEX is None or STATION_INDEX.path != path:
+        STATION_INDEX = station_voronoi.StationIndex(path)
+    return STATION_INDEX
+
+
+def _station_base(name):
+    """比較用の駅名: 全角半角・空白を揃え、末尾のカッコ書きと「駅」を除く（例: 東城駅（JR） → 東城）"""
+    s = re.sub(r"\s+", "", unicodedata.normalize("NFKC", name))
+    s = re.sub(r"\([^)]*\)$", "", s)
+    return re.sub(r"駅$", "", s)
+
+
+def station_area(lat=None, lng=None, name="", code=None):
+    """スポットの位置・名前から対応する駅を選び、その最寄りエリアを返す。code 指定時はその駅"""
+    idx = station_index()
+    st = idx.stations()
+    cands = idx.nearest(lat, lng, 8) if lat is not None else []
+    if code is not None:
+        best = idx.index_of(code)
+        if best is None:
+            raise ValueError(f"駅データにコード {code} の駅がありません")
+    else:
+        # 近い 8 駅のうち、名前が一致する最も近い駅。無ければ一番近い駅
+        base = _station_base(name)
+        named = [j for j, _ in cands if base and _station_base(st[j].name) == base]
+        best = named[0] if named else cands[0][0]
+    km_per_deg = 111.0  # 候補一覧の目安表示用（おおよその距離）
+    return {
+        "station": st[best].to_dict(),
+        "nameMatched": code is not None or _station_base(st[best].name) == _station_base(name),
+        "candidates": [{**st[j].to_dict(), "distKm": round(d * km_per_deg, 2)} for j, d in cands],
+        "area": station_voronoi.compute_cell(st, best),
+    }
+
+
 # ---------- Google マップ短縮リンクの展開 ----------
 SHORT_HOSTS = {"maps.app.goo.gl", "goo.gl", "g.co"}
 
@@ -258,6 +314,20 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             if results is None:
                 return self._json(404, {"error": "Yahoo! の Client ID が設定されていません"})
             return self._json(200, {"results": results})
+        if path == "/api/station-area":
+            qs = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+            one = lambda k: (qs.get(k) or [None])[0]
+            try:
+                lat = float(one("lat")) if one("lat") else None
+                lng = float(one("lng")) if one("lng") else None
+                code = int(one("code")) if one("code") else None
+                if code is None and (lat is None or lng is None):
+                    raise ValueError("lat/lng または code が必要です")
+                return self._json(200, station_area(lat, lng, one("name") or "", code))
+            except OSError as ex:
+                return self._json(500, {"error": f"駅データを読み込めません: {ex}"})
+            except ValueError as ex:
+                return self._json(400, {"error": str(ex)})
         if path == "/api/publish":
             return self._json(200, publish_status())
         super().do_GET()

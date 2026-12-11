@@ -88,7 +88,12 @@
       <p class="muted small">検索結果を選ぶか、地図をクリックして場所を指定（マーカーはドラッグで微調整可）</p>
       <form id="spot-form">
         <label>名称<input type="text" id="spot-name" required></label>
-        <fieldset class="radius-field">
+        <label class="chk station-chk"><input type="checkbox" id="spot-is-station"> 駅（半径の代わりに、この駅が最寄りとなるエリアを表示）</label>
+        <div id="station-pick" hidden>
+          <label>対応する駅（駅メモの駅データ）<select id="station-select"></select></label>
+          <p id="station-status" class="small"></p>
+        </div>
+        <fieldset id="radius-field" class="radius-field">
           <legend>半径</legend>
           <div id="radius-presets" class="chips">
             <label><input type="radio" name="radius-preset" value="50"><span>50m</span></label>

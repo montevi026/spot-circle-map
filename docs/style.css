@@ -74,6 +74,11 @@ body:not(.editing) .edit-only { display: none !important; }
 #search-results li b { display: block; font-size: 13px; }
 #search-results .src { font-weight: normal; font-size: 10px; color: #fff; background: #78909c; border-radius: 3px; padding: 0 4px; margin-left: 6px; vertical-align: middle; }
 .radius-field { border: none; padding: 0; margin: 8px 0 0; }
+.radius-field:disabled { opacity: .4; }
+.float-panel .station-chk { margin-top: 8px; font-weight: bold; }
+#station-pick select { display: block; width: 100%; margin-top: 2px; padding: 4px; font-size: 13px; }
+#station-status { margin: 4px 0 0; }
+#station-status.warn { color: #e65100; }
 .radius-field legend { font-size: 13px; padding: 0; }
 .chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
 .float-panel .chips label { margin: 0; }

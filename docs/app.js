@@ -1,6 +1,6 @@
 'use strict';
 
-const APP_VERSION = '2026-12-09c'; // 更新したら変える（スマホで新しい版が動いているか確認用）
+const APP_VERSION = '2026-12-11a'; // 更新したら変える（スマホで新しい版が動いているか確認用）
 
 // ---------- ブラウザ保存（localStorage） ----------
 const LS = {
@@ -53,6 +53,9 @@ const el = (tag, attrs = {}, ...children) => {
   return e;
 };
 const fmtRadius = (m) => (m >= 1000 ? `${+(m / 1000).toFixed(2)}km` : `${m}m`);
+// スポットの範囲（駅スポットは最寄りエリア、それ以外は半径の円）
+const spotBounds = (sp) => (sp.area ? L.latLngBounds(sp.area) : L.latLng(sp.lat, sp.lng).toBounds(sp.radius * 2));
+const spotRangeText = (sp) => (sp.area ? `最寄りエリア（${sp.station.name}駅）` : `半径 ${fmtRadius(sp.radius)}`);
 const newId = (p) => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const findEvent = (id) => data.events.find((e) => e.id === id);
 
@@ -173,7 +176,7 @@ function popupContent(ev, sp) {
   const done = isCleared(sp);
   const box = el('div', {},
     el('div', { class: 'popup-title' }, sp.name),
-    el('div', { class: 'popup-sub' }, `${ev.name} ／ 半径 ${fmtRadius(sp.radius)}`),
+    el('div', { class: 'popup-sub' }, `${ev.name} ／ ${spotRangeText(sp)}`),
     el('button', {
       class: 'btn popup-btn' + (done ? ' cleared' : ''),
       onclick: () => { toggleCleared(sp.id); map.closePopup(); },
@@ -187,7 +190,12 @@ function popupContent(ev, sp) {
   return box;
 }
 
+const STATION_CREDIT = '駅データ: <a href="https://github.com/Seo-4d696b75/station_database" target="_blank" rel="noopener">station_database</a> (CC BY-SA 4.0)';
+
 function renderMap() {
+  // 駅エリアを使っていれば、元データのクレジットを地図に表示する
+  const hasArea = data.events.some((ev) => ev.spots.some((sp) => sp.area));
+  map.attributionControl[hasArea ? 'addAttribution' : 'removeAttribution'](STATION_CREDIT);
   spotsLayer.clearLayers();
   spotLayers.clear();
   for (const ev of data.events) {
@@ -197,10 +205,9 @@ function renderMap() {
       if (done && options.hideCleared) continue;
       const color = done ? CLEARED_COLOR : ev.color;
       const ll = [sp.lat, sp.lng];
-      const circle = L.circle(ll, {
-        radius: sp.radius, color, weight: 2, fillColor: color,
-        fillOpacity: done ? 0.05 : 0.15, dashArray: done ? '6 6' : null,
-      });
+      const style = { color, weight: 2, fillColor: color, fillOpacity: done ? 0.05 : 0.15, dashArray: done ? '6 6' : null };
+      // 駅スポットは最寄りエリア（ボロノイ領域）、それ以外は半径の円
+      const circle = sp.area ? L.polygon(sp.area, style) : L.circle(ll, { radius: sp.radius, ...style });
       const dot = L.circleMarker(ll, {
         radius: 5, color: '#fff', weight: 2, fillColor: color, fillOpacity: 1,
       });
@@ -219,7 +226,7 @@ function renderMap() {
 
 function focusSpot(ev, sp) {
   if (!isVisible(ev)) { visibility[ev.id] = true; store(LS.visibility, visibility); refresh(); }
-  const b = L.latLng(sp.lat, sp.lng).toBounds(sp.radius * 2.4);
+  const b = spotBounds(sp).pad(0.2);
   map.fitBounds(b, { maxZoom: 17 });
   const l = spotLayers.get(sp.id);
   if (l) l.dot.openPopup();
@@ -230,7 +237,7 @@ function fitEvent(ev) {
   if (!ev.spots.length) return;
   let b = null;
   for (const sp of ev.spots) {
-    const sb = L.latLng(sp.lat, sp.lng).toBounds(sp.radius * 2);
+    const sb = spotBounds(sp);
     b = b ? b.extend(sb) : sb;
   }
   map.fitBounds(b, { padding: [20, 20], maxZoom: 17 });
@@ -277,7 +284,7 @@ function renderSidebar() {
         const c = isCleared(sp);
         ul.append(el('li', { class: c ? 'cleared' : '' },
           el('span', { class: 'spot-name', onclick: () => focusSpot(ev, sp) }, sp.name),
-          el('span', { class: 'spot-r' }, fmtRadius(sp.radius)),
+          el('span', { class: 'spot-r' }, sp.area ? '駅エリア' : fmtRadius(sp.radius)),
           el('label', { class: 'clear-chk', title: '攻略済' },
             el('input', { type: 'checkbox', checked: c, onchange: () => toggleCleared(sp.id) }), '攻略済'),
           editMode ? el('button', { class: 'btn small', title: '編集', onclick: () => openSpotEditor(ev.id, sp.id) }, '✎') : null,
@@ -495,17 +502,32 @@ async function deleteSpot(eventId, spotId) {
 }
 
 // ---------- スポット編集 ----------
-let spotEdit = null; // { eventId, spotId, lat, lng }
+let spotEdit = null; // { eventId, spotId, lat, lng, station: { code, name, area } | null }
 let tempMarker = null;
 let tempCircle = null;
+let tempArea = null;
 
-function openSpotEditor(eventId, spotId = null) {
-  // 前回のプレビュー（マーカー・円）が残らないように消しておく
+function clearTempLayers() {
   if (tempMarker) { tempMarker.remove(); tempMarker = null; }
   if (tempCircle) { tempCircle.remove(); tempCircle = null; }
+  if (tempArea) { tempArea.remove(); tempArea = null; }
+}
+
+function openSpotEditor(eventId, spotId = null) {
+  // 前回のプレビュー（マーカー・円・エリア）が残らないように消しておく
+  clearTempLayers();
   const ev = findEvent(eventId);
   const sp = spotId ? ev.spots.find((s) => s.id === spotId) : null;
-  spotEdit = { eventId, spotId, lat: sp?.lat ?? null, lng: sp?.lng ?? null };
+  spotEdit = {
+    eventId, spotId, lat: sp?.lat ?? null, lng: sp?.lng ?? null,
+    station: sp?.area ? { code: sp.station.code, name: sp.station.name, area: sp.area } : null,
+  };
+  $('spot-is-station').checked = !!sp?.area;
+  const sel = $('station-select');
+  sel.replaceChildren();
+  if (spotEdit.station) sel.append(el('option', { value: spotEdit.station.code }, spotEdit.station.name));
+  setStationStatus('');
+  applyStationUI();
   $('spot-panel-title').textContent = sp ? 'スポット編集' : 'スポット追加';
   $('spot-save-next').hidden = !!sp; // 「続けて追加」は新規追加のときだけ
   $('spot-panel-event').textContent = ev.name;
@@ -523,8 +545,7 @@ function openSpotEditor(eventId, spotId = null) {
 function closeSpotEditor() {
   spotEdit = null;
   $('spot-panel').hidden = true;
-  if (tempMarker) { tempMarker.remove(); tempMarker = null; }
-  if (tempCircle) { tempCircle.remove(); tempCircle = null; }
+  clearTempLayers();
 }
 
 function updateTemp() {
@@ -543,11 +564,84 @@ function updateTemp() {
       spotEdit.lat = p.lat; spotEdit.lng = p.lng;
       updateTemp();
     });
-    tempCircle = L.circle(ll, { radius, color, weight: 3, dashArray: '4 4', fillOpacity: 0.2, interactive: false }).addTo(map);
+    // 駅のときは、ドラッグを離した位置で対応する駅を探し直す
+    tempMarker.on('dragend', () => { if (isStationChecked()) fetchStationArea(); });
   } else {
     tempMarker.setLatLng(ll);
-    tempCircle.setLatLng(ll).setRadius(radius).setStyle({ color });
   }
+  // プレビュー: 駅なら最寄りエリア、それ以外は半径の円
+  const preview = { color, weight: 3, dashArray: '4 4', fillOpacity: 0.2, interactive: false };
+  const area = isStationChecked() ? spotEdit.station?.area : null;
+  if (area) {
+    if (tempCircle) { tempCircle.remove(); tempCircle = null; }
+    if (tempArea) tempArea.setLatLngs(area).setStyle({ color });
+    else tempArea = L.polygon(area, preview).addTo(map);
+  } else {
+    if (tempArea) { tempArea.remove(); tempArea = null; }
+    if (isStationChecked()) { if (tempCircle) { tempCircle.remove(); tempCircle = null; } return; }
+    if (tempCircle) tempCircle.setLatLng(ll).setRadius(radius).setStyle({ color });
+    else tempCircle = L.circle(ll, { radius, ...preview }).addTo(map);
+  }
+}
+
+// ---------- 駅スポット（最寄りエリア） ----------
+// 「駅」にチェックすると半径は無効になり、その駅が最寄りとなるエリア（ボロノイ領域）を表示する。
+// エリアは駅メモ用現在地通知アプリと同じ駅データ・計算方法で、ローカルサーバーが計算する。
+const isStationChecked = () => $('spot-is-station').checked;
+// 名前に「駅」が含まれていれば駅とみなす（「道の駅」は鉄道駅ではないので除く）
+const looksLikeStation = (name) => /駅/.test(String(name || '').replace(/道の駅/g, ''));
+let stationReq = 0;
+
+function setStationStatus(text, warn = false) {
+  const st = $('station-status');
+  st.textContent = text;
+  st.classList.toggle('warn', warn);
+}
+
+function applyStationUI() {
+  const on = isStationChecked();
+  $('radius-field').disabled = on;
+  $('station-pick').hidden = !on;
+  updateTemp();
+}
+
+async function fetchStationArea(code = null) {
+  if (!spotEdit || !isStationChecked()) return;
+  if (code == null && spotEdit.lat == null) { setStationStatus('場所を指定すると、対応する駅を探します'); return; }
+  const req = ++stationReq;
+  setStationStatus('駅のエリアを計算中…');
+  const params = code != null
+    ? { code, lat: spotEdit.lat ?? '', lng: spotEdit.lng ?? '' }
+    : { lat: spotEdit.lat, lng: spotEdit.lng, name: $('spot-name').value.trim() };
+  try {
+    const res = await fetch('api/station-area?' + new URLSearchParams(params));
+    const j = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(j.error || res.statusText);
+    if (req !== stationReq || !spotEdit) return; // より新しい要求が出ていれば捨てる
+    spotEdit.station = { code: j.station.code, name: j.station.name, area: j.area };
+    const sel = $('station-select');
+    const list = j.candidates.some((c) => c.code === j.station.code) ? j.candidates : [j.station, ...j.candidates];
+    sel.replaceChildren(...list.map((c) => el('option', { value: c.code },
+      `${c.name}（${[c.prefecture, c.lines?.[0]].filter(Boolean).join('・')}${c.distKm != null ? `・${c.distKm}km` : ''}）`)));
+    sel.value = String(j.station.code);
+    if (j.nameMatched) setStationStatus(`「${j.station.name}」駅の最寄りエリアを表示しています`);
+    else setStationStatus(`名前が一致する駅が近くに無いため、一番近い「${j.station.name}」を選びました。違う場合は上の一覧から選んでください`, true);
+    updateTemp();
+  } catch (err) {
+    if (req === stationReq) setStationStatus('駅のエリアを取得できません: ' + err.message, true);
+  }
+}
+
+$('spot-is-station').addEventListener('change', () => {
+  applyStationUI();
+  if (isStationChecked()) fetchStationArea();
+});
+$('station-select').addEventListener('change', (e) => fetchStationArea(Number(e.target.value)));
+
+// 検索結果などで名前が決まったとき、「駅」を含むかどうかでチェックを自動で切り替える（後から手動で変更可）
+function autoStationCheck(name) {
+  $('spot-is-station').checked = looksLikeStation(name);
+  applyStationUI();
 }
 
 function setSpotLocation(lat, lng, name) {
@@ -555,6 +649,7 @@ function setSpotLocation(lat, lng, name) {
   spotEdit.lat = lat; spotEdit.lng = lng;
   if (name && !$('spot-name').value.trim()) $('spot-name').value = name;
   updateTemp();
+  if (isStationChecked()) fetchStationArea();
 }
 
 map.on('click', (e) => {
@@ -740,6 +835,7 @@ function showResults(results, emptyMsg) {
         ul.querySelectorAll('li').forEach((x) => x.classList.remove('sel'));
         li.classList.add('sel');
         $('spot-name').value = r.name;
+        autoStationCheck(r.name);
         setSpotLocation(r.lat, r.lng);
         map.setView([r.lat, r.lng], Math.max(map.getZoom(), 16));
       },
@@ -755,7 +851,7 @@ function showResults(results, emptyMsg) {
 
 function placeDirect(lat, lng, name) {
   $('search-results').replaceChildren(el('li', { class: 'muted' }, '指定した座標に配置しました'));
-  if (name) $('spot-name').value = name;
+  if (name) { $('spot-name').value = name; autoStationCheck(name); }
   setSpotLocation(lat, lng);
   map.setView([lat, lng], Math.max(map.getZoom(), 16));
 }
@@ -806,11 +902,18 @@ $('spot-form').addEventListener('submit', async (e) => {
   const radius = Number($('spot-radius').value);
   if (!name || !(radius > 0)) return;
   const ev = findEvent(spotEdit.eventId);
+  const isStation = isStationChecked();
+  if (isStation && !spotEdit.station?.area) { toast('駅のエリアがまだ計算されていません。少し待ってから保存してください', true); return; }
   const vals = { name, radius, lat: +spotEdit.lat.toFixed(7), lng: +spotEdit.lng.toFixed(7) };
-  if (spotEdit.spotId) {
-    Object.assign(ev.spots.find((s) => s.id === spotEdit.spotId), vals);
+  let target = spotEdit.spotId && ev.spots.find((s) => s.id === spotEdit.spotId);
+  if (target) Object.assign(target, vals);
+  else ev.spots.push((target = { id: newId('s'), ...vals }));
+  if (isStation) {
+    target.station = { code: spotEdit.station.code, name: spotEdit.station.name };
+    target.area = spotEdit.station.area;
   } else {
-    ev.spots.push({ id: newId('s'), ...vals });
+    delete target.station;
+    delete target.area;
   }
   expanded[ev.id] = true;
   store(LS.expanded, expanded);
@@ -947,6 +1050,31 @@ async function notifyEnter(hits) {
   }
 }
 
+// 点が多角形 [[lat, lng], ...] の内側か（駅エリアの境界は緯度経度平面で直線なので、この判定で厳密）
+function pointInPolygon(lat, lng, poly) {
+  let inside = false;
+  for (let k = 0, m = poly.length, j = m - 1; k < m; j = k++) {
+    const [y1, x1] = poly[k], [y2, x2] = poly[j];
+    if ((y1 > lat) !== (y2 > lat) && lng < ((x2 - x1) * (lat - y1)) / (y2 - y1) + x1) inside = !inside;
+  }
+  return inside;
+}
+
+// 点から多角形の辺までの最短距離（m、近距離用の近似）
+function distToPolygonM(lat, lng, poly) {
+  const ky = 110540, kx = 111320 * Math.cos((lat * Math.PI) / 180);
+  let best = Infinity;
+  for (let k = 0, m = poly.length; k < m; k++) {
+    const ax = (poly[k][1] - lng) * kx, ay = (poly[k][0] - lat) * ky;
+    const b = poly[(k + 1) % m];
+    const bx = (b[1] - lng) * kx, by = (b[0] - lat) * ky;
+    const dx = bx - ax, dy = by - ay;
+    const t = Math.max(0, Math.min(1, -(ax * dx + ay * dy) / (dx * dx + dy * dy || 1)));
+    best = Math.min(best, Math.hypot(ax + t * dx, ay + t * dy));
+  }
+  return best;
+}
+
 function checkProximity(lat, lng) {
   const here = L.latLng(lat, lng);
   const hits = [];
@@ -955,11 +1083,14 @@ function checkProximity(lat, lng) {
     if (!isVisible(ev)) continue;
     for (const sp of ev.spots) {
       if (isCleared(sp)) continue;
-      const d = here.distanceTo([sp.lat, sp.lng]);
-      if (d <= sp.radius) {
+      // d: スポットの範囲の外側にどれだけ離れているか（m）。0 以下なら範囲内
+      const d = sp.area
+        ? (pointInPolygon(lat, lng, sp.area) ? 0 : distToPolygonM(lat, lng, sp.area))
+        : here.distanceTo([sp.lat, sp.lng]) - sp.radius;
+      if (d <= 0) {
         active.add(sp.id);
         if (!insideSpots.has(sp.id)) { insideSpots.add(sp.id); hits.push({ ev, sp }); }
-      } else if (d <= sp.radius + EXIT_MARGIN && insideSpots.has(sp.id)) {
+      } else if (d <= EXIT_MARGIN && insideSpots.has(sp.id)) {
         active.add(sp.id); // 境界付近でのぶれでは「出た」扱いにしない
       }
     }
