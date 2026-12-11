@@ -124,6 +124,14 @@
       <label>イベント名<input type="text" id="event-name" required></label>
       <label>デフォルトのスポット半径 (m)<input type="number" id="event-radius" min="1" step="1" value="200" required></label>
       <label>表示色<input type="color" id="event-color" value="#e6194b"></label>
+      <fieldset class="period-field">
+        <legend>開催期間（任意）</legend>
+        <div class="period-row">
+          <input type="date" id="event-start" aria-label="開始日">
+          <span>〜</span>
+          <input type="date" id="event-end" aria-label="終了日">
+        </div>
+      </fieldset>
       <div class="row-end">
         <button type="button" id="event-cancel" class="btn">キャンセル</button>
         <button type="submit" class="btn primary">保存</button>

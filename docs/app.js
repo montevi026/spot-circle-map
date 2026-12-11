@@ -1,6 +1,6 @@
 'use strict';
 
-const APP_VERSION = '2026-12-11a'; // 更新したら変える（スマホで新しい版が動いているか確認用）
+const APP_VERSION = '2026-12-11b'; // 更新したら変える（スマホで新しい版が動いているか確認用）
 
 // ---------- ブラウザ保存（localStorage） ----------
 const LS = {
@@ -56,6 +56,17 @@ const fmtRadius = (m) => (m >= 1000 ? `${+(m / 1000).toFixed(2)}km` : `${m}m`);
 // スポットの範囲（駅スポットは最寄りエリア、それ以外は半径の円）
 const spotBounds = (sp) => (sp.area ? L.latLngBounds(sp.area) : L.latLng(sp.lat, sp.lng).toBounds(sp.radius * 2));
 const spotRangeText = (sp) => (sp.area ? `最寄りエリア（${sp.station.name}駅）` : `半径 ${fmtRadius(sp.radius)}`);
+// 開催期間（startDate / endDate は "YYYY-MM-DD"、どちらも任意）
+const fmtDate = (d) => d.replace(/-/g, '/');
+function periodInfo(ev) {
+  const s = ev.startDate, e = ev.endDate;
+  if (!s && !e) return null;
+  const text = `${s ? fmtDate(s) : ''}〜${e ? fmtDate(e) : ''}`;
+  const now = new Date();
+  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const state = s && today < s ? 'before' : e && today > e ? 'after' : 'now';
+  return { text, state, label: { before: '開催前', now: '開催中', after: '終了' }[state] };
+}
 const newId = (p) => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const findEvent = (id) => data.events.find((e) => e.id === id);
 
@@ -271,6 +282,11 @@ function renderSidebar() {
     );
 
     const card = el('div', { class: 'event-card' + (vis ? '' : ' off'), 'data-id': ev.id }, head);
+    const period = periodInfo(ev);
+    if (period) {
+      card.append(el('div', { class: 'event-period' },
+        `📅 ${period.text}`, el('span', { class: `period-tag ${period.state}` }, period.label)));
+    }
 
     if (open) {
       card.append(el('div', { class: 'event-meta' },
@@ -460,6 +476,8 @@ function openEventDialog(eventId = null) {
   $('event-name').value = ev ? ev.name : '';
   $('event-radius').value = ev ? ev.defaultRadius : 200;
   $('event-color').value = ev ? ev.color : PALETTE[data.events.length % PALETTE.length];
+  $('event-start').value = ev?.startDate || '';
+  $('event-end').value = ev?.endDate || '';
   $('event-dialog').showModal();
   $('event-name').focus();
 }
@@ -469,15 +487,22 @@ $('event-form').addEventListener('submit', async (e) => {
   const name = $('event-name').value.trim();
   const defaultRadius = Number($('event-radius').value);
   const color = $('event-color').value;
+  const startDate = $('event-start').value; // 未入力なら ''
+  const endDate = $('event-end').value;
   if (!name || !(defaultRadius > 0)) return;
+  if (startDate && endDate && endDate < startDate) { toast('終了日が開始日より前になっています', true); return; }
+  let ev;
   if (editingEventId) {
-    Object.assign(findEvent(editingEventId), { name, defaultRadius, color });
+    ev = Object.assign(findEvent(editingEventId), { name, defaultRadius, color });
   } else {
-    const ev = { id: newId('e'), name, defaultRadius, color, spots: [] };
+    ev = { id: newId('e'), name, defaultRadius, color, spots: [] };
     data.events.push(ev);
     expanded[ev.id] = true;
     store(LS.expanded, expanded);
   }
+  // 開催期間は任意。未入力の項目はデータに持たない
+  if (startDate) ev.startDate = startDate; else delete ev.startDate;
+  if (endDate) ev.endDate = endDate; else delete ev.endDate;
   $('event-dialog').close();
   refresh();
   await save();

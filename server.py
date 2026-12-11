@@ -55,6 +55,12 @@ def validate(data):
             raise ValueError("イベントの id / name が不正です")
         if not _num(e.get("defaultRadius")) or e["defaultRadius"] <= 0:
             raise ValueError(f"イベント「{e['name']}」の defaultRadius が不正です")
+        # 開催期間（任意）: "YYYY-MM-DD"
+        for k in ("startDate", "endDate"):
+            if k in e and not (isinstance(e[k], str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", e[k])):
+                raise ValueError(f"イベント「{e['name']}」の {k} が不正です")
+        if "startDate" in e and "endDate" in e and e["endDate"] < e["startDate"]:
+            raise ValueError(f"イベント「{e['name']}」の終了日が開始日より前です")
         if not isinstance(e.get("spots"), list):
             raise ValueError(f"イベント「{e['name']}」の spots が配列ではありません")
         for s in e["spots"]:
